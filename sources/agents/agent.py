@@ -1,54 +1,154 @@
 
-from typing import Tuple, Callable
+"""
+Modernized Agent Base Class
+
+This module provides the abstract base class for all AI agents in the agenticSeek framework.
+It implements modern Python practices including type hints, async/await patterns,
+comprehensive error handling, and security measures.
+
+Key Features:
+- Type-safe interfaces with full type annotations
+- Async-first design with proper concurrency handling
+- Custom exception hierarchy for better error management
+- Security validations and input sanitization
+- Comprehensive logging and monitoring
+- Memory management with compression
+- Tool execution framework with safety checks
+
+Architecture:
+- Abstract base class defining the agent interface
+- Concrete implementations for different agent types (CoderAgent, BrowserAgent, etc.)
+- Separation of concerns between LLM interaction, memory management, and tool execution
+"""
+
+from typing import Tuple, Callable, Dict, List, Optional, Any, Union
 from abc import abstractmethod
 import os
 import random
 import time
-
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from enum import Enum
 
 from sources.memory import Memory
 from sources.utility import pretty_print
 from sources.schemas import executorResult
+from sources.logger import Logger
 
 random.seed(time.time())
 
-class Agent():
+
+class AgentError(Exception):
+    """Base exception for agent-related errors."""
+    pass
+
+
+class AgentSecurityError(AgentError):
+    """Raised when security violations occur."""
+    pass
+
+
+class AgentExecutionError(AgentError):
+    """Raised when tool execution fails."""
+    pass
+
+
+class AgentTimeoutError(AgentError):
+    """Raised when operations timeout."""
+    pass
+
+
+class AgentState(Enum):
+    """Enumeration of possible agent states."""
+    INITIALIZING = "initializing"
+    READY = "ready"
+    THINKING = "thinking"
+    EXECUTING = "executing"
+    COMPLETED = "completed"
+    ERROR = "error"
+    STOPPED = "stopped"
+
+
+@dataclass
+class AgentConfig:
+    """Configuration class for agent initialization."""
+    name: str
+    prompt_path: str
+    provider: Any
+    verbose: bool = False
+    browser: Optional[Any] = None
+    max_execution_time: int = 300  # 5 minutes default
+    security_level: str = "medium"  # low, medium, high
+    enable_memory_compression: bool = True
+
+
+class Agent:
     """
-    An abstract class for all agents.
+    Modernized abstract base class for all AI agents.
+
+    This class provides the foundation for building specialized agents with:
+    - Type-safe interfaces
+    - Async concurrency patterns
+    - Comprehensive error handling
+    - Security validations
+    - Memory management
+    - Tool execution framework
+
+    Attributes:
+        config (AgentConfig): Agent configuration
+        state (AgentState): Current agent state
+        logger (Logger): Logger instance for this agent
+        memory (Memory): Conversation memory manager
+        tools (Dict[str, Callable]): Available tools dictionary
+        blocks_result (List[executorResult]): Results from tool executions
     """
-    def __init__(self, name: str,
-                       prompt_path:str,
-                       provider,
-                       verbose=False,
-                       browser=None) -> None:
+
+    def __init__(self, config: AgentConfig) -> None:
         """
+        Initialize the agent with configuration.
+
         Args:
-            name (str): Name of the agent.
-            prompt_path (str): Path to the prompt file for the agent.
-            provider: The provider for the LLM.
-            recover_last_session (bool, optional): Whether to recover the last conversation. 
-            verbose (bool, optional): Enable verbose logging if True. Defaults to False.
-            browser: The browser class for web navigation (only for browser agent).
+            config: Agent configuration object
+
+        Raises:
+            AgentError: If initialization fails
         """
-            
-        self.agent_name = name
-        self.browser = browser
-        self.role = None
-        self.type = None
+        self.config = config
+        self.state = AgentState.INITIALIZING
+
+        # Initialize core components
+        self.agent_name = config.name
+        self.browser = config.browser
+        self.role: Optional[str] = None
+        self.type: Optional[str] = None
         self.current_directory = os.getcwd()
-        self.llm = provider 
-        self.memory = None
-        self.tools = {}
-        self.blocks_result = []
+        self.llm = config.provider
+
+        # Initialize subsystems
+        self.logger = Logger(f"{config.name}.log")
+        self.memory: Optional[Memory] = None
+        self.tools: Dict[str, Callable] = {}
+        self.blocks_result: List[executorResult] = []
+
+        # State management
         self.success = True
         self.last_answer = ""
         self.last_reasoning = ""
-        self.status_message = "Haven't started yet"
+        self.status_message = "Initializing..."
         self.stop = False
-        self.verbose = verbose
-        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.verbose = config.verbose
+
+        # Concurrency management
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"{config.name}-executor")
+        self._execution_lock = asyncio.Lock()
+
+        # Security and limits
+        self.max_execution_time = config.max_execution_time
+        self.security_level = config.security_level
+
+        self.logger.info(f"Agent {config.name} initialized with security level: {config.security_level}")
+        self.state = AgentState.READY
     
     @property
     def get_agent_name(self) -> str:

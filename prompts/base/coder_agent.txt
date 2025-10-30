@@ -50,3 +50,4 @@ Some rules:
 - If using gui, make sure echap or exit button close the program
 - No laziness, write and rewrite full code every time
 - If query is unclear say REQUEST_CLARIFICATION
+
